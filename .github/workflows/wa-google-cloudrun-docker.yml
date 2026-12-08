@@ -1,4 +1,4 @@
-name: GCP Deploy
+name: Oracle Cloud Deploy
 on:
   push
 jobs:
@@ -10,12 +10,12 @@ jobs:
       - name: Install dependencies
         run: npm install
       - name: Lint
-        id : lint-step
-        #continue-on-error: true
+        id: lint-step
         run: npm run lint
       - name: check-lint
         if: failure() && steps.lint-step.outcome == 'failure'
         run: echo "Codigo precisa ser revisto!!"
+
   build_docker:
     needs: lint
     runs-on: ubuntu-latest
@@ -34,39 +34,23 @@ jobs:
         with:
           context: ./
           push: true
-          dockerfile: ./Dockerfile   # Specify the path to your Dockerfile here
+          dockerfile: ./Dockerfile
           tags: gilvandnel/webacademy:latest
+
   deploy:
-    needs: lint
-    name: Setup Gcloud Account
+    needs: build_docker
+    name: Deploy Oracle Cloud
     runs-on: ubuntu-latest
-    environment: wagcp_deploy
-    env:
-      IMAGE_NAME: gcr.io/${{ secrets.GCP_PROJECT_ID }}/webacademy:latest
     steps:
-      # Git checkout
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      # Login to GCP
-      - name: LoginCCP
-        uses: google-github-actions/setup-gcloud@v0
+      - name: Deploy container via SSH on Oracle Cloud
+        uses: appleboy/ssh-action@v1.2.0
         with:
-          service_account_key: ${{ secrets.GCP_CREDENTIALS }}
-          project_id: ${{ secrets.GCP_PROJECT_ID }}
-
-      # gcloud configure docker
-      - name: Configure Docker
-        run: gcloud auth configure-docker --quiet
-
-      # build image
-      - name: Build Docker image
-        run: docker build -t $IMAGE_NAME .
-
-      # push image to registry
-      - name: Push Docker image
-        run: docker push $IMAGE_NAME
-
-      # deploy image
-      - name: Deploy Docker image
-        run: gcloud run deploy wacicd --image $IMAGE_NAME --region us-west1 --memory 128Mi --min-instances 0 --max-instances 1 --platform managed --port 8080 --allow-unauthenticated
+          host: ${{ secrets.OCI_HOST }}
+          username: ${{ secrets.OCI_USER }}
+          key: ${{ secrets.OCI_SSH_KEY }}
+          script: |
+            docker pull gilvandnel/webacademy:latest
+            docker rm -f wacicd_lab04 || true
+            docker run -d --name wacicd_lab04 --restart unless-stopped -p 8080:8080 gilvandnel/webacademy:latest
+            sleep 2
+            curl -sf http://localhost:8080
